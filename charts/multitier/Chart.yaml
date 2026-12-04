@@ -1,0 +1,11 @@
+apiVersion: v2
+name: multitier
+description: Multi-tier app (NGINX frontend, Flask backend API, PostgreSQL) for Kubernetes
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+keywords:
+  - multi-tier
+  - nginx
+  - flask
+  - postgresql

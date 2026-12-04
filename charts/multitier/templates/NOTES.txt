@@ -1,0 +1,15 @@
+Release "{{ .Release.Name }}" installed in namespace "{{ .Release.Namespace }}".
+
+Watch the rollout:
+  kubectl -n {{ .Release.Namespace }} get pods,svc,ingress,pvc -l app.kubernetes.io/instance={{ .Release.Name }}
+
+{{- if .Values.ingress.enabled }}
+
+Reach the app through the Ingress (host: {{ .Values.ingress.host }}):
+  curl -H "Host: {{ .Values.ingress.host }}" http://127.0.0.1/
+  curl -H "Host: {{ .Values.ingress.host }}" http://127.0.0.1/api/info
+or add "127.0.0.1 {{ .Values.ingress.host }}" to /etc/hosts and open http://{{ .Values.ingress.host }}
+{{- end }}
+
+Without an Ingress controller:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "multitier.fullname" . }}-frontend 8080:80

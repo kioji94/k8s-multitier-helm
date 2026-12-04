@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Helm lint + render (default and hardened values)
+        run: |
+          helm lint charts/multitier
+          helm lint charts/multitier --set networkPolicy.enabled=true --set ingress.tls.enabled=true
+          helm template shop charts/multitier > /tmp/rendered.yaml
+      - name: Validate rendered manifests with kubeconform
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz
+          ./kubeconform -strict -summary /tmp/rendered.yaml
+      - name: Shell + Python syntax
+        run: |
+          for f in scripts/*.sh; do bash -n "$f"; done
+          python -m py_compile app/backend/app.py
+
+  e2e:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create kind cluster (ports 80/443 mapped)
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: multitier
+          config: lab/kind-config.yaml
+
+      - uses: azure/setup-helm@v4
+
+      - name: Install NGINX Ingress controller
+        run: ./scripts/setup-cluster.sh
+
+      - name: Build images, load into kind, helm install
+        run: ./scripts/deploy.sh --set secrets.dbPassword="${{ secrets.DB_PASSWORD || 'ci-only-password' }}"
+
+      - name: Smoke test through the Ingress (UI -> API -> DB)
+        run: ./scripts/smoke-test.sh
+
+      - name: Failure injection - broken DB host must be detectable
+        run: |
+          ./scripts/break-it.sh wrong-host
+          # fail-fast backend must enter CrashLoopBackOff / Error, and the stale ReplicaSet keeps serving
+          for i in $(seq 1 30); do
+            bad=$(kubectl -n multitier get pods -l app.kubernetes.io/component=backend \
+              -o jsonpath='{range .items[*]}{.status.containerStatuses[0].state.waiting.reason}{"\n"}{end}' | grep -cE 'CrashLoopBackOff|Error' || true)
+            [ "$bad" -ge 1 ] && break; sleep 5
+          done
+          echo "pods in crash state: $bad"; [ "$bad" -ge 1 ]
+          ./scripts/diagnose.sh | tee diagnose.txt
+          grep -qiE 'could not translate host name|Name or service not known' diagnose.txt
+          # service stays up on old Pods (maxUnavailable: 0)
+          ./scripts/smoke-test.sh
+
+      - name: Fix and verify recovery
+        run: |
+          ./scripts/break-it.sh fix
+          ./scripts/smoke-test.sh
+
+      - name: Dump cluster state on failure
+        if: failure()
+        run: |
+          kubectl get all,ingress,pvc -A
+          kubectl -n multitier describe pods
+          kubectl -n multitier logs -l app.kubernetes.io/component=backend --tail=50 --all-containers || true
+          cat diagnose.txt || true

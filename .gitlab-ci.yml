@@ -1,0 +1,67 @@
+# GitLab CI mirror of .github/workflows/ci.yaml
+# lint  : helm lint + render + kubeconform (runs on any shared runner)
+# e2e   : kind-in-docker (needs a runner with docker-in-docker / privileged mode)
+stages: [lint, e2e]
+
+variables:
+  HELM_VERSION: "v3.16.2"
+  KIND_VERSION: "v0.24.0"
+
+.tools: &tools
+  before_script:
+    - apk add --no-cache bash curl git tar
+    - curl -sSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz" | tar xz && mv linux-amd64/helm /usr/local/bin/helm
+
+lint:
+  stage: lint
+  image: alpine:3.20
+  <<: *tools
+  script:
+    - helm lint charts/multitier
+    - helm lint charts/multitier --set networkPolicy.enabled=true --set ingress.tls.enabled=true
+    - helm template shop charts/multitier > rendered.yaml
+    - curl -sSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz
+    - ./kubeconform -strict -summary rendered.yaml
+    - for f in scripts/*.sh; do bash -n "$f"; done
+  artifacts:
+    paths: [rendered.yaml]
+    expire_in: 1 week
+
+e2e:
+  stage: e2e
+  image: docker:27
+  services:
+    - docker:27-dind
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
+    DB_PASSWORD: "ci-only-password"   # override with a masked CI/CD variable
+  needs: [lint]
+  before_script:
+    - apk add --no-cache bash curl git tar
+    - curl -sSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz" | tar xz && mv linux-amd64/helm /usr/local/bin/helm
+    - curl -sSLo /usr/local/bin/kind "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64" && chmod +x /usr/local/bin/kind
+    - curl -sSLo /usr/local/bin/kubectl "https://dl.k8s.io/release/$(curl -sL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl" && chmod +x /usr/local/bin/kubectl
+  script:
+    - kind create cluster --config lab/kind-config-gitlab.yaml --wait 120s
+    # the job container reaches the kind API server through the dind host ("docker"),
+    # whose name is not in the API server certificate -> skip TLS verification (CI only)
+    - PORT=$(kubectl config view -o jsonpath='{.clusters[?(@.name=="kind-multitier")].cluster.server}' | sed 's#.*:##')
+    - kubectl config unset clusters.kind-multitier.certificate-authority-data
+    - kubectl config set-cluster kind-multitier --server="https://docker:${PORT}" --insecure-skip-tls-verify=true
+    - ./scripts/setup-cluster.sh
+    - ./scripts/deploy.sh --set secrets.dbPassword="$DB_PASSWORD"
+    # inside dind the ingress is published on the "docker" host, not 127.0.0.1
+    - URL=http://docker ./scripts/smoke-test.sh
+    - ./scripts/break-it.sh wrong-host
+    - sleep 45 && ./scripts/diagnose.sh | tee diagnose.txt
+    - grep -qiE 'could not translate host name|Name or service not known' diagnose.txt
+    - ./scripts/break-it.sh fix
+    - URL=http://docker ./scripts/smoke-test.sh
+  artifacts:
+    when: always
+    paths: [diagnose.txt]
+    expire_in: 1 week
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'

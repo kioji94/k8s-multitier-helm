@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.env
+*.tgz
+diagnose.txt
+rendered.yaml
+kubeconform
