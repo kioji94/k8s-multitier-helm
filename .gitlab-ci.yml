@@ -58,6 +58,10 @@ e2e:
     - grep -qiE 'could not translate host name|Name or service not known' diagnose.txt
     - ./scripts/break-it.sh fix
     - URL=http://docker ./scripts/smoke-test.sh
+  after_script:
+    - kubectl -n multitier get rs,endpoints,pods || true
+    - helm -n multitier history shop || true
+    - kubectl -n multitier logs -l app.kubernetes.io/component=backend --previous --tail=30 --all-containers --prefix || true
   artifacts:
     when: always
     paths: [diagnose.txt]

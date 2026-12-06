@@ -74,6 +74,11 @@ jobs:
         if: failure()
         run: |
           kubectl get all,ingress,pvc -A
+          helm -n multitier history shop || true
+          kubectl -n multitier get rs,endpoints
+          kubectl -n multitier get configmap -o yaml | grep -E 'DB_HOST|DB_USER' || true
+          kubectl -n multitier logs -l app.kubernetes.io/component=backend --previous --tail=30 --all-containers --prefix || true
+          kubectl -n multitier logs -l app.kubernetes.io/component=postgres --tail=30 || true
           kubectl -n multitier describe pods
           kubectl -n multitier logs -l app.kubernetes.io/component=backend --tail=50 --all-containers || true
           cat diagnose.txt || true
