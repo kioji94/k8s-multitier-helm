@@ -28,6 +28,8 @@ jobs:
   e2e:
     needs: lint
     runs-on: ubuntu-latest
+    env:
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD || 'ci-only-password' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -43,7 +45,7 @@ jobs:
         run: ./scripts/setup-cluster.sh
 
       - name: Build images, load into kind, helm install
-        run: ./scripts/deploy.sh --set secrets.dbPassword="${{ secrets.DB_PASSWORD || 'ci-only-password' }}"
+        run: ./scripts/deploy.sh --set secrets.dbPassword="$DB_PASSWORD"
 
       - name: Smoke test through the Ingress (UI -> API -> DB)
         run: ./scripts/smoke-test.sh
