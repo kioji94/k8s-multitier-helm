@@ -17,7 +17,8 @@ PG_DEPLOY="$RELEASE-multitier-postgres"
 BASELINE_FILE="${BASELINE_FILE:-$ROOT/.break-it-baseline}"
 
 current_revision() {
-  helm history "$RELEASE" -n "$NAMESPACE" --max 1 -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)[-1]["revision"])'
+  # last row of the history table, first column (no python/jq needed: works on Alpine CI images)
+  helm history "$RELEASE" -n "$NAMESPACE" --max 1 | awk 'END { print $1 }'
 }
 
 # Remember the healthy revision once, before the first break.
